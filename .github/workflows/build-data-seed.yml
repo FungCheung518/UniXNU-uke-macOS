@@ -24,7 +24,11 @@ permissions:
 
 jobs:
   data-seed:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
 
     steps:
