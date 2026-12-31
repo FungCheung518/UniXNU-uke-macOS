@@ -62,6 +62,12 @@ jobs:
           git -C UniXNU-sm7675-common fetch -q --depth 1 origin "$sha" || git -C UniXNU-sm7675-common fetch -q origin
           git -C UniXNU-sm7675-common checkout -q "$sha"
 
+      - name: Fetch the SoC feed into the resolver cache
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          ./unixnu fetch sm7675 -D ../UniXNU-uke
+
       - name: Host tools
         run: brew install openssl@3 ipsw
 
