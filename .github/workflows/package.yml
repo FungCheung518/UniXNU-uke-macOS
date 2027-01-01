@@ -167,6 +167,52 @@ jobs:
           echo "seed sha256: $got"
           [ "$got" = "$SEED_SHA" ] || { echo "Data seed sha256 mismatch: expected $SEED_SHA, got $got" >&2; exit 1; }
 
+      # The archive builders (corecrypto-14, ...) take a symbol-bearing reference kernel: xnu_symbols.kernel_names()
+      # prefers the checkpoint build/xnu/checkpoints/native-4k-user-abi/kernel.macho, falling back to the target
+      # tree's link.filelist. On a fresh CI tree the release's own bootstrap pass (target defconfig + XNU_BOOTSTRAP=1)
+      # aborts at the link on undefined board-native symbols, so neither exists. Mirror build-kernel-min.yml: run a
+      # clean bootstrap_defconfig Pass1 that links a bare base XNU, then stage its kernel.macho as the checkpoint in
+      # the target tree. tree.assemble only relinks drivers/kits/patches/refer, so this staged build/ file survives.
+      - name: Stage bootstrap checkpoint kernel
+        working-directory: UniXNU
+        env:
+          MAKEFLAGS: -k
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OS_PROFILE: ${{ inputs.os }}
+          DEVICE_DIR: ../device
+        run: |
+          set -euo pipefail
+
+          # Resolve the target defconfig for this OS profile from board.toml [package.defconfig].
+          TARGET_CFG=$(python3 - <<'PY'
+          import tomllib, os
+          b = tomllib.load(open(os.environ['DEVICE_DIR'] + '/board.toml', 'rb'))
+          print(b['package']['defconfig'][os.environ['OS_PROFILE']])
+          PY
+          )
+          echo "target defconfig: $TARGET_CFG"
+
+          # Dependencies: the release step below runs --no-deps, so fetch the git references and IPSW members here.
+          ./unixnu fetch -D "$DEVICE_DIR"
+          ./unixnu ipsw fetch -D "$DEVICE_DIR"
+
+          # Pass 1: clean bootstrap base XNU, no device archives -> links a bare kernel.macho plus compile records.
+          ./unixnu defconfig bootstrap_defconfig -D "$DEVICE_DIR"
+          ./unixnu build kernel --skip-prelink -D "$DEVICE_DIR"
+          BS=$(./unixnu status --json -D "$DEVICE_DIR" | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          echo "bootstrap output: $BS"
+          test -f "$BS/kernel/kernel.macho"
+
+          # Target tree for the packaged profile, then stage the checkpoint reference kernel the archives read.
+          ./unixnu defconfig "$TARGET_CFG" --os "$OS_PROFILE" -D "$DEVICE_DIR"
+          ./unixnu tree -D "$DEVICE_DIR"
+          OUT=$(./unixnu status --json -D "$DEVICE_DIR" | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          echo "target output: $OUT"
+          mkdir -p "$OUT/tree/build/xnu/checkpoints/native-4k-user-abi"
+          cp "$BS/kernel/kernel.macho" "$OUT/tree/build/xnu/checkpoints/native-4k-user-abi/kernel.macho"
+          ls -l "$OUT/tree/build/xnu/checkpoints/native-4k-user-abi/"
+
       - name: package
         working-directory: device
         env:
@@ -174,7 +220,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           OS_PROFILE: ${{ inputs.os }}
           DATA_SEED: ${{ github.workspace }}/seed/data.dbr
-        run: scripts/package.sh --os "$OS_PROFILE" --uefi ../uefi-uke --data-ramdisk "$DATA_SEED"
+        run: scripts/package.sh --no-deps --os "$OS_PROFILE" --uefi ../uefi-uke --data-ramdisk "$DATA_SEED"
 
       - name: images
         uses: actions/upload-artifact@v4
