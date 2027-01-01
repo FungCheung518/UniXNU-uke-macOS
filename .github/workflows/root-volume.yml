@@ -1,0 +1,142 @@
+name: root-volume
+
+# Standalone SHNGROOT root-volume build for uke, WITHOUT the kernel compile/package.
+#
+# The proven boot/payload/kernel artifacts come from the `package` workflow; this job only
+# assembles the `userdata` root image that flashes to the `userdata` partition:
+#
+#   1. fetch the locked git refs and the small IPSW members;
+#   2. assemble the prepared build tree (no XNU compile);
+#   3. recompute the three vroot block hash tables from the decrypted IPSW windows, verifying
+#      each against the committed signed header (no owner private key needed);
+#   4. `unixnu build userdata` lays the OS / SystemOS / App windows and the vroot tables out
+#      behind the SHNGROOT manifest;
+#   5. upload userdata-root.img + userdata-root.json.
+#
+# The platform seed (UNIXNU_UNIQUE_CHIP_ID) is passed for profile/board parity; this image
+# does not embed a Data volume seed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: "OS profile of the images"
+        type: choice
+        options:
+          - macos-27.3-uke
+          - macos-27.3-26C5035r
+        default: macos-27.3-uke
+
+permissions:
+  contents: read
+
+concurrency:
+  group: root-volume-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  root-volume:
+    runs-on: macos-latest
+    timeout-minutes: 360
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: device
+          submodules: recursive
+
+      # The driver, pinned to the same commit as the package workflow.
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: TongHuaQWQ/UniXNU
+          ref: daafee36c6f16d3d0734cf403170e074755ea6cb
+          path: UniXNU
+          submodules: recursive
+
+      # The SoC layer, pinned to the feeds.toml revision.
+      - name: Check out the SM7675 SoC layer
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/UniXNU-sm7675-common
+          ref: 98618c197e789acfd7ac6755ad23bf7e04881780
+          path: UniXNU-sm7675-common
+
+      - name: tools
+        run: |
+          brew install dtc llvm lld cmake ninja mtools unifdef bison pkgconf blacktop/tap/ipsw zstd
+          {
+            echo "/opt/homebrew/opt/llvm/bin"
+            echo "/opt/homebrew/opt/lld/bin"
+            echo "/opt/homebrew/opt/bison/bin"
+          } >> "$GITHUB_PATH"
+          ok=1
+          for t in clang xcodebuild make git python3 ninja cmake dtc fdtget fdtput aea \
+                   compression_tool mformat mcopy ipsw; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
+          done
+          [ "$ok" = 1 ]
+
+      - name: Fetch locked refs and IPSW members
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OS_PROFILE: ${{ inputs.os }}
+          DEVICE_DIR: ../device
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+        run: |
+          set -euo pipefail
+          TARGET_CFG=$(python3 - <<'PY'
+          import tomllib, os
+          b = tomllib.load(open(os.environ['DEVICE_DIR'] + '/board.toml', 'rb'))
+          print(b['package']['defconfig'][os.environ['OS_PROFILE']])
+          PY
+          )
+          echo "target defconfig: $TARGET_CFG"
+          ./unixnu fetch -D "$DEVICE_DIR"
+          ./unixnu ipsw fetch -D "$DEVICE_DIR"
+          ./unixnu defconfig "$TARGET_CFG" --os "$OS_PROFILE" -D "$DEVICE_DIR"
+          ./unixnu tree -D "$DEVICE_DIR"
+
+      - name: Resolve target build tree
+        id: tree
+        working-directory: UniXNU
+        env:
+          OS_PROFILE: ${{ inputs.os }}
+        run: |
+          set -euo pipefail
+          OUT=$(./unixnu status --json -D ../device | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          echo "output=$OUT" >> "$GITHUB_OUTPUT"
+          echo "tree=$OUT/tree" >> "$GITHUB_OUTPUT"
+
+      - name: Rebuild vroot hash tables
+        working-directory: device
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OS_PROFILE: ${{ inputs.os }}
+        run: |
+          set -euo pipefail
+          python3 scripts/rebuild-vroot-tables.py \
+            --device . --unixnu-root ../UniXNU --out-root ../UniXNU/out \
+            --tree "${{ steps.tree.outputs.tree }}"
+
+      - name: Build root volume (userdata)
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OS_PROFILE: ${{ inputs.os }}
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+        run: ./unixnu build userdata -D ../device --os "$OS_PROFILE"
+
+      - name: images
+        uses: actions/upload-artifact@v4
+        with:
+          name: root-volume-${{ inputs.os }}
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            UniXNU/out/uke/*/*/userdata/userdata-root.img
+            UniXNU/out/uke/*/*/userdata/userdata-root.json
