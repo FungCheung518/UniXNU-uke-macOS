@@ -65,14 +65,16 @@ jobs:
           path: device
           submodules: recursive
 
-      # The driver. Pinned: profiles/os/macos-27.3-uke (the profile [board] os_profile names) exists in
-      # this fork only; upstream UniXNU/UniXNU carries macos-27.3-26C5035r and no uke profile. The commit
-      # is the fork's macos tip of 2026-11-11.
+      # The driver. The macos-27.3-uke OS profile (and its cshash-signed-text-revalidation /
+      # cshash-compressed-text-revalidation introducing patches) lives in the TongHuaQWQ/UniXNU
+      # macos branch. The older 2026-11-11 tip 1b9e53a predates those introducing patches, so the
+      # device exp-16k follow-on cshash-timebase-fixup-revalidation.patch cannot apply against it
+      # (ubc_subr.c:6984 patch does not apply). Pin the macos tip paired with this device fork.
       - name: Check out UniXNU
         uses: actions/checkout@v4
         with:
           repository: TongHuaQWQ/UniXNU
-          ref: 1b9e53a2e38b80a716c920d438b28b8d55bfe2cc
+          ref: daafee36c6f16d3d0734cf403170e074755ea6cb
           path: UniXNU
           submodules: recursive
 
