@@ -52,7 +52,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-latest, macos-15, macos-15-intel]
+        # arm64e Mach-O must be linked on an Apple Silicon host; the Intel image hangs in the
+        # brew tools step and cannot produce a valid arm64e package, so keep the two arm labels only.
+        runner: [macos-latest, macos-15]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     env:
