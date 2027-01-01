@@ -335,6 +335,40 @@ jobs:
           UNIXNU_DTB: ${{ github.workspace }}/uke-stock.dtb
         run: scripts/package.sh --no-deps --os "$OS_PROFILE" --uefi ../uefi-uke --data-ramdisk "$DATA_SEED"
 
+      # Rebuild the three vroot block hash tables from the decrypted IPSW windows, then assemble the
+      # SHNGROOT root volume that flashes to `userdata`. The committed policies carry only the 544-byte
+      # signed header; the table is authenticated by the table_hash inside that header, so it can be
+      # recomputed on the runner without the owner private key. A mismatch against the header aborts
+      # before any table is written.
+      - name: Resolve target build tree
+        id: tree
+        working-directory: UniXNU
+        env:
+          OS_PROFILE: ${{ inputs.os }}
+        run: |
+          set -euo pipefail
+          OUT=$(./unixnu status --json -D ../device | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          echo "output=$OUT" >> "$GITHUB_OUTPUT"
+          echo "tree=$OUT/tree" >> "$GITHUB_OUTPUT"
+
+      - name: Rebuild vroot hash tables
+        working-directory: device
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OS_PROFILE: ${{ inputs.os }}
+        run: |
+          set -euo pipefail
+          python3 scripts/rebuild-vroot-tables.py \
+            --device . --unixnu-root ../UniXNU --out-root ../UniXNU/out \
+            --tree "${{ steps.tree.outputs.tree }}"
+
+      - name: Build root volume (userdata)
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OS_PROFILE: ${{ inputs.os }}
+        run: ./unixnu build userdata -D ../device --os "$OS_PROFILE"
+
       - name: images
         uses: actions/upload-artifact@v4
         with:
@@ -346,3 +380,5 @@ jobs:
             UniXNU/out/uke/*/*/payload/payload.img
             UniXNU/out/uke/*/*/kernel/kernel.macho
             UniXNU/out/uke/*/*/package.manifest.json
+            UniXNU/out/uke/*/*/userdata/userdata-root.img
+            UniXNU/out/uke/*/*/userdata/userdata-root.json
