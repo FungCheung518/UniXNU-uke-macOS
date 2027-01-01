@@ -107,6 +107,25 @@ jobs:
           key: uke-xiaomi-firmware-device-v3-cn
           restore-keys: uke-xiaomi-firmware-device-
 
+      # The firmware preflight (scripts/check-uke.py) and the boot image pack both read the stock
+      # vendor_boot base DTB: UNIXNU_DTB, falling back to build/uke/uke.dtb under the assembled tree.
+      # The CI firmware stream only pulls bluetooth/modem/vendor/odm blobs and never keeps vendor_boot,
+      # so this DTB is a checked-in device-repository copy (firmware/files/Resources/DTBs/uke.dtb),
+      # byte-identical to the dumped vendor_boot_a.dtb of the backup. Stage it to a workspace-absolute
+      # path and pin its SHA-256 like the Data seed. Without it the preflight dies at fdtget opening
+      # 'build/uke/uke.dtb' (No such file or directory).
+      - name: Stage stock vendor_boot DTB
+        env:
+          DTB_SHA: 9ddbe691ba6aea70bc05a3b6e7bacb0f7843cf43a8d183e104dbf4553d422dfe
+        run: |
+          set -euo pipefail
+          SRC=device/firmware/files/Resources/DTBs/uke.dtb
+          test -f "$SRC" || { echo "missing stock DTB: $SRC"; exit 1; }
+          cp "$SRC" "$GITHUB_WORKSPACE/uke-stock.dtb"
+          got="$(shasum -a 256 "$GITHUB_WORKSPACE/uke-stock.dtb" | awk '{print $1}')"
+          echo "stock DTB sha256: $got"
+          [ "$got" = "$DTB_SHA" ] || { echo "stock DTB sha256 mismatch: expected $DTB_SHA"; exit 1; }
+
       # Stage the locked open-source driver sources the Wi-Fi (ath11k/ath12k) and video decode
       # (QcomIris) archives compile against: sparse Linux v7.0.14, wpa_supplicant 2.12 and
       # FreeBSD linuxkpi headers land in the driver's deps/ (mirrors build-kernel-min.yml's
@@ -293,6 +312,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           OS_PROFILE: ${{ inputs.os }}
           DATA_SEED: ${{ github.workspace }}/seed/data.dbr
+          UNIXNU_DTB: ${{ github.workspace }}/uke-stock.dtb
         run: scripts/package.sh --no-deps --os "$OS_PROFILE" --uefi ../uefi-uke --data-ramdisk "$DATA_SEED"
 
       - name: images
