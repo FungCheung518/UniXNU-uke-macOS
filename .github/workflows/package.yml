@@ -100,6 +100,26 @@ jobs:
           path: uefi-uke
           submodules: recursive
 
+      # Proprietary uke DXE drivers + RawFiles (QcomPkg/Drivers/*, RawFiles/SecParti.cfg,
+      # RawFiles/Panel_*.xml) are NOT tracked in git: the Device-Binaries submodule has no
+      # uke folder, and they are materialized from the stock `uefi` partition. The standalone
+      # build-uefi workflow keeps them in the uke-uefi-binaries cache; restore it here, and
+      # re-extract from the CN stock ROM only if the cache was evicted. Without them the EDK2
+      # build dies at: "Binaries/uke/RawFiles/SecParti.cfg is not found in packages path".
+      - name: Restore cached uke UEFI DXE binaries
+        id: uefi-bins-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: uefi-uke/Binaries/uke
+          key: uke-uefi-binaries-v1-cn
+
+      - name: Extract uke UEFI DXE binaries from stock ROM (on cache miss)
+        if: steps.uefi-bins-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          python3 device/scripts/extract-uefi-binaries.py --rom cn --out uefi-uke/Binaries/uke
+          ls -R uefi-uke/Binaries/uke | head -60
+
       - name: Restore Xiaomi firmware cache (GPU, VPU, touch, Bluetooth, devauth)
         uses: actions/cache/restore@v4
         with:
@@ -144,7 +164,7 @@ jobs:
 
       - name: tools
         run: |
-          brew install dtc llvm lld cmake ninja mtools unifdef bison pkgconf blacktop/tap/ipsw
+          brew install dtc llvm lld cmake ninja mtools unifdef bison pkgconf blacktop/tap/ipsw zstd
           {
             echo "/opt/homebrew/opt/llvm/bin"
             echo "/opt/homebrew/opt/lld/bin"
