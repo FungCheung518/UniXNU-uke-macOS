@@ -125,6 +125,36 @@ jobs:
           done
           [ "$ok" = 1 ]
 
+      # Some driver recipes pass -Wno- flags introduced after the clang the macOS runners ship (e.g.
+      # -Wno-unnecessary-virtual-specifier). Under -Werror an unrecognized -Wno- option becomes a
+      # -Wunknown-warning-option error and aborts the archive build. Mirror build-kernel-linux.yml:
+      # inject -Wno-unknown-warning-option (recognized by every clang) so the unknown-option diagnostic
+      # stays a non-fatal warning. Scripts are copied from the core/device checkouts into the build tree,
+      # so patch the sources before the defconfig/tree and package steps assemble it.
+      - name: Tolerate newer clang warning names in driver recipes
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          targets  = sorted(pathlib.Path('UniXNU/scripts').glob('build-*.py'))
+          targets += sorted(pathlib.Path('device/scripts').glob('build-*.py'))
+          opt = '-Wno-unknown-warning-option'
+          for p in targets:
+              if not p.is_file():
+                  continue
+              text = p.read_text(encoding='utf-8')
+              if opt in text:
+                  continue
+              m = re.search(r"""(['"])-Wno-unused-parameter\1""", text)
+              if not m:
+                  m = re.search(r"""(['"])-Werror\1""", text)
+              if not m:
+                  continue
+              q = m.group(1)
+              repl = f"{m.group(0)}, {q}{opt}{q}"
+              p.write_text(text.replace(m.group(0), repl, 1), encoding='utf-8')
+              print('patched:', p)
+          PY
+
       # The same fail-fast for the checkouts: a missing sibling used to surface as "soc sm7675: ... is
       # not a directory" eight minutes into the run, or as a firmware step without a platform.
       - name: layout
