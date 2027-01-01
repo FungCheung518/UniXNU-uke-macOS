@@ -9,6 +9,8 @@ name: package
 #
 # The platform seed comes from the repository secret UNIXNU_UNIQUE_CHIP_ID and is baked into the images,
 # so a run's artifacts serve that device alone: download them, then delete the run (gh run delete).
+# The preserved first-install Data seed (data.dbr) is downloaded from a pinned Fork Release and passed
+# as --data-ramdisk; the owner-Data kernel refuses to package without it.
 
 on:
   workflow_dispatch:
@@ -22,6 +24,14 @@ on:
           # upstream's own 27.3 profile, the identity [ipsw] declares -> uke_defconfig (no archives).
           - macos-27.3-26C5035r
         default: macos-27.3-uke
+      data_seed_url:
+        description: "Preserved first-install Data seed (data.dbr) download URL"
+        required: false
+        default: "https://github.com/FungCheung518/UniXNU-uke-macOS/releases/download/uke-data-seed-192g/data.dbr"
+      data_seed_sha256:
+        description: "Expected SHA-256 of the Data seed"
+        required: false
+        default: "b592722b1681c5667253610e98ccd4358da75df27bcf53f46383216902c76d1a"
 
 permissions:
   contents: read
@@ -137,13 +147,32 @@ jobs:
             exit 1
           fi
 
+      # The owner-Data kernel (CONFIG_XNU_OWNER_DATA_MOUNT=y) needs the preserved first-install Data
+      # seed as --data-ramdisk; the runtime step refuses to publish the persistent Data volume without
+      # it. The seed is a device installation state (kept in a Fork Release, not the repository), and
+      # its SHA-256 is pinned below so a swapped or truncated download fails here, not mid-build.
+      - name: Fetch the preserved Data seed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SEED_URL: ${{ inputs.data_seed_url }}
+          SEED_SHA: ${{ inputs.data_seed_sha256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/seed"
+          curl -fsSL -H "Authorization: token $GITHUB_TOKEN" \
+            -o "$GITHUB_WORKSPACE/seed/data.dbr" "$SEED_URL"
+          got="$(shasum -a 256 "$GITHUB_WORKSPACE/seed/data.dbr" | awk '{print $1}')"
+          echo "seed sha256: $got"
+          [ "$got" = "$SEED_SHA" ] || { echo "Data seed sha256 mismatch: expected $SEED_SHA, got $got" >&2; exit 1; }
+
       - name: package
         working-directory: device
         env:
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
           GITHUB_TOKEN: ${{ github.token }}
           OS_PROFILE: ${{ inputs.os }}
-        run: scripts/package.sh --os "$OS_PROFILE" --uefi ../uefi-uke
+          DATA_SEED: ${{ github.workspace }}/seed/data.dbr
+        run: scripts/package.sh --os "$OS_PROFILE" --uefi ../uefi-uke --data-ramdisk "$DATA_SEED"
 
       - name: images
         uses: actions/upload-artifact@v4
