@@ -155,6 +155,31 @@ jobs:
               print('patched:', p)
           PY
 
+      # The core NativeAdreno recipe hard-codes the reference board's shared-header kit (kits/sheng). On uke
+      # the same shared GMU headers (ShengGmu.h, ShengGmuCommandDb.h) live in the device package/, which the
+      # tree mirrors as kits/uke. Neither was on the recipe's include path, so component:Adreno740 died on
+      # "'ShengGmu.h' file not found". Add the uke package dirs (kits/uke + package/) next to kits/sheng.
+      # The script lives in UniXNU/scripts and is copied into the build tree at assemble time, so patch the
+      # checkout here, before defconfig/tree assemble, the same way the warning-tolerance step above does.
+      - name: Add uke package headers to NativeAdreno recipe
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('UniXNU/scripts/build-arm-driver.py')
+          text = p.read_text(encoding='utf-8')
+          needle = "str(ROOT / 'kits/sheng')"
+          if needle not in text:
+              raise SystemExit('NativeAdreno sheng kit reference not found in build-arm-driver.py')
+          if "str(ROOT / 'kits/uke')" not in text:
+              repl = ("str(ROOT / 'kits/sheng'), '-I', str(ROOT / 'kits/uke'), "
+                      "'-I', str(ROOT / 'package')")
+              text = text.replace(needle, repl, 1)
+              p.write_text(text, encoding='utf-8')
+              print('patched NativeAdreno include: +kits/uke +package')
+          else:
+              print('NativeAdreno include already patched')
+          PY
+
       # The same fail-fast for the checkouts: a missing sibling used to surface as "soc sm7675: ... is
       # not a directory" eight minutes into the run, or as a firmware step without a platform.
       - name: layout
