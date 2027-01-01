@@ -42,7 +42,7 @@ def parse_header(blob: bytes):
     (magic, version, header_bytes, block_bytes, flags, image_bytes, count, uuid,
      image_sha, table_sha, anchor_sha, generation) = struct.unpack(HEADER_STRUCT, blob[:160])
     return {
-        'magic': magic, 'version': version, 'header_bytes': header_bytes,
+        'magic': magic.hex(), 'version': version, 'header_bytes': header_bytes,
         'block_bytes': block_bytes, 'flags': flags, 'image_bytes': image_bytes,
         'count': count, 'uuid': uuid.hex(), 'image_sha256': image_sha.hex(),
         'table_sha256': table_sha.hex(), 'anchor_sha256': anchor_sha.hex(),
@@ -161,7 +161,7 @@ def main():
         # Fallback copy beside the device-repository headers (also gitignored as *.bin).
         if source.resolve() != target.resolve():
             source.write_bytes(target.read_bytes())
-        (target.with_suffix('.json')).write_text(json.dumps(report, indent=2) + '\n')
+        (target.with_suffix('.json')).write_text(json.dumps(report, indent=2, default=lambda o: o.hex() if isinstance(o, bytes) else str(o)) + '\n')
         print(f'{name}: wrote {target} ({32 * count} B, {count} blocks, table {table_sha})')
         reports.append(report)
 
