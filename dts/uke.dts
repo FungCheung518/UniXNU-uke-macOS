@@ -88,16 +88,16 @@
 
 // AMP/Edge requires an explicit E/P type per core: a missing type becomes SMP and
 // cluster_type_to_pset_type() rejects it during processor_bootstrap(), which is why only CPU0 has ever
-// run on this port. The split is the stock uke one (freq domain 0 / 1 / 2):
-// CPUs 0-2 are the little cluster, 3-7 the big one. Verified against both working references -
-// UniXNU-sheng/dts/sheng.dts:35-42 (macOS) and Allenwdk/UniXNU-uke/dts/uke.dts (iPadOS).
-// Native 26C5035r 3-tier AMP (HAS_MCORE=1, MAX_CPU_CLUSTERS=3):
-// CPUs 0-2 = E (3x A520), CPUs 3-6 = M (4x A720), CPU 7 = P (1x Cortex-X4 prime).
+// run on this port. The core ADT generator (scripts/unixnu/devicetree.py) only encodes E or P; an "M"
+// mid-tier label is rejected at package time ("cluster-type must be E or P"). Verified working mapping
+// (b263, dtc + make-adt.py, ADT = E/E/E/P/P/P/P/P): CPUs 0-2 = E (3x A520 little), CPUs 3-7 = P
+// (4x A720 + 1x Cortex-X4 prime). The 3-tier M split (HAS_MCORE=1, MAX_CPU_CLUSTERS=3) still drives
+// the physical-cluster scheduler patch, but the ADT collapses the A720 mid cores into the P pset.
 &cpu0 { unixnu,cluster-type = "E"; };
 &cpu1 { unixnu,cluster-type = "E"; };
 &cpu2 { unixnu,cluster-type = "E"; };
-&cpu3 { unixnu,cluster-type = "M"; };
-&cpu4 { unixnu,cluster-type = "M"; };
-&cpu5 { unixnu,cluster-type = "M"; };
-&cpu6 { unixnu,cluster-type = "M"; };
+&cpu3 { unixnu,cluster-type = "P"; };
+&cpu4 { unixnu,cluster-type = "P"; };
+&cpu5 { unixnu,cluster-type = "P"; };
+&cpu6 { unixnu,cluster-type = "P"; };
 &cpu7 { unixnu,cluster-type = "P"; };
