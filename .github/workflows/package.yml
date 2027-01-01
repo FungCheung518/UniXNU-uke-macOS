@@ -105,6 +105,22 @@ jobs:
           key: uke-xiaomi-firmware-device-v3-cn
           restore-keys: uke-xiaomi-firmware-device-
 
+      # Stage the locked open-source driver sources the Wi-Fi (ath11k/ath12k) and video decode
+      # (QcomIris) archives compile against: sparse Linux v7.0.14, wpa_supplicant 2.12 and
+      # FreeBSD linuxkpi headers land in the driver's deps/ (mirrors build-kernel-min.yml's
+      # "Fetch locked Linux driver sources" step). Without this, prepare-ath11k.py fails its
+      # deps/linux revision check and archive-22 (build-macos27-legacy-display) aborts.
+      - name: Fetch locked Linux driver sources (Ath12kWifi + QcomIris)
+        working-directory: device
+        run: |
+          set -x
+          if [ -f drivers/Ath12kWifi/tools/fetch-sources.py ]; then
+            python3 drivers/Ath12kWifi/tools/fetch-sources.py
+          fi
+          if [ -f drivers/QcomIris/tools/fetch-sources.py ]; then
+            python3 drivers/QcomIris/tools/fetch-sources.py
+          fi
+
       - name: tools
         run: |
           brew install dtc llvm lld cmake ninja mtools unifdef bison pkgconf blacktop/tap/ipsw
